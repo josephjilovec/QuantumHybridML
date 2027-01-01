@@ -12,7 +12,7 @@ using LinearAlgebra
 using ..Utils
 
 """
-    QuantumLayer{N} <: PrimitiveBlock{N}
+    QuantumLayer{N} <: PrimitiveBlock{2}
 
 A quantum circuit layer that can be integrated into a hybrid quantum-classical neural network.
 
@@ -25,12 +25,13 @@ A quantum circuit layer that can be integrated into a hybrid quantum-classical n
 layer = QuantumLayer(4, rand(8))  # 4 qubits, 8 parameters
 ```
 """
-struct QuantumLayer{N} <: PrimitiveBlock{N}
+struct QuantumLayer{N} <: PrimitiveBlock{2}
     nqubits::Int
     params::Vector{Float64}
     
     function QuantumLayer{N}(nqubits::Int, params::Vector{Float64}) where N
         Utils.validate_qubit_count(nqubits)
+        N == nqubits || throw(ArgumentError("Type parameter and qubit count differ"))
         expected_params = 2 * nqubits
         if length(params) != expected_params
             throw(ArgumentError(
@@ -45,6 +46,7 @@ end
 QuantumLayer(nqubits::Int, params::Vector{Float64}) = QuantumLayer{nqubits}(nqubits, params)
 
 Yao.nparameters(l::QuantumLayer) = length(l.params)
+Yao.nqudits(l::QuantumLayer) = l.nqubits
 Yao.nqubits(l::QuantumLayer) = l.nqubits
 
 function Yao.mat(::Type{T}, l::QuantumLayer{N}) where {T, N}
@@ -54,8 +56,8 @@ function Yao.mat(::Type{T}, l::QuantumLayer{N}) where {T, N}
         # Each qubit gets two rotation parameters
         θ = l.params[i]
         ϕ = l.params[i + l.nqubits]
-        push!(circuit, put(N, i, rot(RX, θ)))
-        push!(circuit, put(N, i, rot(RY, ϕ)))
+        push!(circuit, put(N, i => Rx(θ)))
+        push!(circuit, put(N, i => Ry(ϕ)))
     end
     # Add entangling layer
     for i in 1:(N-1)
@@ -85,12 +87,13 @@ output = q_to_q_cuda_layer(state, params)
 """
 function q_to_q_cuda_layer(input_state::Array{ComplexF64}, params::Vector{Float64})::Array{ComplexF64}
     n = length(input_state)
-    nqubits = Int(log2(n))
-    if 2^nqubits != n
+    if !ispow2(n)
         throw(ArgumentError("Input state length must be a power of 2, got $n"))
     end
     
+    nqubits = trailing_zeros(n)
     Utils.validate_qubit_count(nqubits)
+    all(isfinite, input_state) && all(isfinite, params) || throw(ArgumentError("State and parameters must be finite"))
     if length(params) != 2 * nqubits
         throw(ArgumentError("Expected $(2*nqubits) parameters, got $(length(params))"))
     end
@@ -114,8 +117,8 @@ function q_to_q_cuda_layer(input_state::Array{ComplexF64}, params::Vector{Float6
         for i in 1:nqubits
             θ = params[i]
             ϕ = params[i + nqubits]
-            push!(circuit, put(nqubits, i, rot(RX, θ)))
-            push!(circuit, put(nqubits, i, rot(RY, ϕ)))
+            push!(circuit, put(nqubits, i => Rx(θ)))
+            push!(circuit, put(nqubits, i => Ry(ϕ)))
         end
         # Add entangling layer
         for i in 1:(nqubits-1)
@@ -126,7 +129,7 @@ function q_to_q_cuda_layer(input_state::Array{ComplexF64}, params::Vector{Float6
     end
     
     # Return the state vector
-    return Array(reg.state)
+    return vec(Array(reg.state))
 end
 
 """
@@ -168,6 +171,7 @@ function HybridQuantumNN(
     output_dim::Int;
     hidden_dim::Int=32
 )
+    Utils.validate_qubit_count(nqubits)
     preprocessor = Chain(
         Dense(input_dim, hidden_dim, relu),
         Dense(hidden_dim, 2^nqubits)
@@ -234,10 +238,10 @@ function (m::HybridQuantumNN)(x::AbstractArray)
         end
         
         # Convert to real and post-process
-        real_output = real(quantum_output)
+        real_output = Float32.(real(quantum_output))
         return m.classical_postprocessor(real_output)
     catch e
-        error("Error in HybridQuantumNN forward pass: $e")
+        rethrow()
     end
 end
 

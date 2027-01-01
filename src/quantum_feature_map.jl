@@ -59,8 +59,8 @@ function fractal_feature_map(data::Vector{Float64}, nqubits::Int, nlayers::Int):
                 level = floor(Int, log2(i + 1))
                 data_idx = min(length(data_normalized), i)
                 θ = data_normalized[data_idx] / (2^level) * π
-                r = r |> put(nqubits, i, RX(θ))
-                r = r |> put(nqubits, i, RY(θ * π / 2))
+                r = r |> put(nqubits, i => Rx(θ))
+                r = r |> put(nqubits, i => Ry(θ * π / 2))
             end
             # Entangling layer
             for i in 1:(nqubits-1)
