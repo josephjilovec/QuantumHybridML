@@ -1,4 +1,4 @@
-"""Small CPU-only matched kernel-ridge benchmark; no claimed quantum advantage."""
+# Small CPU-only matched kernel-ridge benchmark; no claimed quantum advantage.
 using QuantumHybridML
 using Random
 using LinearAlgebra

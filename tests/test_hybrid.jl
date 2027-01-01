@@ -1,6 +1,4 @@
-"""
-Comprehensive tests for HybridQuantumNN module.
-"""
+# Comprehensive tests for HybridQuantumNN module.
 using Test
 
 using QuantumHybridML
@@ -9,6 +7,13 @@ using Yao
 using Random
 Random.seed!(42)
 using LinearAlgebra
+
+@testset "CPU startup and health checks" begin
+    @test QuantumHybridML.StartupModule.perform_startup_checks()
+    health = check_health()
+    @test health.status == "healthy"
+    @test health.details["quantum_ops"] == "working"
+end
 
 @testset "HybridQuantumNN Tests" begin
     @testset "QuantumLayer" begin

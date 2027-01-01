@@ -7,6 +7,7 @@ module StartupModule
 
 using ..Utils
 using ..HealthModule
+using Yao
 
 """
     perform_startup_checks() -> Bool
@@ -27,7 +28,7 @@ function perform_startup_checks()::Bool
         # Check basic quantum operations
         try
             reg = zero_state(2)
-            test_circuit = chain(2, put(2, 1, H), cnot(2, 1, 2))
+            test_circuit = chain(2, put(2, 1 => H), cnot(2, 1, 2))
             reg = reg |> test_circuit
             @debug "Basic quantum operations working"
         catch e
