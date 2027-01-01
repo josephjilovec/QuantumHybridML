@@ -6,6 +6,7 @@ This module provides health check functions for production monitoring.
 module HealthModule
 
 using ..Utils
+using Yao
 
 """
     HealthStatus

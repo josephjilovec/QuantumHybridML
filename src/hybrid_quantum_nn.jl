@@ -7,7 +7,6 @@ with quantum circuit layers for end-to-end learning.
 module HybridQuantumNNModule
 
 using Yao
-using CuYao
 using Flux
 using LinearAlgebra
 using ..Utils

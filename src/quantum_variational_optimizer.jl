@@ -7,7 +7,6 @@ and entanglement analysis for hybrid quantum-classical optimization.
 module VariationalOptimizerModule
 
 using Yao
-using CuYao
 using Flux
 using LinearAlgebra
 using Statistics

@@ -2,11 +2,12 @@
 Comprehensive tests for HybridQuantumNN module.
 """
 using Test
-using Pkg
-Pkg.activate(@__DIR__ * "/..")
 
 using QuantumHybridML
 using Flux
+using Yao
+using Random
+Random.seed!(42)
 using LinearAlgebra
 
 @testset "HybridQuantumNN Tests" begin
@@ -153,6 +154,9 @@ end
         @test kernel_val >= 0.0
         @test kernel_val <= 1.0
         
+        @test quantum_kernel(x1, x1, 4, 3) ≈ 1.0 atol=1e-10
+        @test_throws DimensionMismatch quantum_kernel(x1, x2[1:2], 4, 3)
+        @test_throws ArgumentError quantum_kernel([NaN], [1.0], 4, 3)
         # Test symmetry
         kernel_val2 = quantum_kernel(x2, x1, 4, 3)
         @test abs(kernel_val - kernel_val2) < 1e-6
@@ -167,6 +171,8 @@ end
         
         # Test symmetry
         @test K ≈ K'
+        @test minimum(eigvals(Symmetric(K))) >= -1e-8
+        @test K[1, 2] ≈ quantum_kernel(X[:, 1], X[:, 2], 4, 3)
         
         # Test diagonal (self-similarity)
         @test all(diag(K) .≈ 1.0)
