@@ -98,8 +98,15 @@ function quantum_kernel(x1::Vector{Float64}, x2::Vector{Float64}, nqubits::Int, 
     length(x1) == length(x2) || throw(DimensionMismatch("Kernel input dimensions must match"))
     state1 = fractal_feature_map(x1, nqubits, nlayers)
     state2 = fractal_feature_map(x2, nqubits, nlayers)
-    return fidelity(Array(state1.state), Array(state2.state))
+    return _normalized_fidelity(Array(state1.state), Array(state2.state))
 
+end
+
+function _normalized_fidelity(a, b)
+    na, nb = norm(a), norm(b)
+    isfinite(na) && isfinite(nb) && na > 0 && nb > 0 ||
+        throw(ArgumentError("Kernel states must have finite nonzero norm"))
+    return clamp(Float64(abs2(dot(vec(a) / na, vec(b) / nb))), 0.0, 1.0)
 end
 
 """
@@ -121,13 +128,6 @@ X = rand(10, 100)
 K = compute_kernel_matrix(X, 4, 3)
 ```
 """
-function fidelity(a, b)
-    na, nb = norm(a), norm(b)
-    isfinite(na) && isfinite(nb) && na > 0 && nb > 0 ||
-        throw(ArgumentError("Kernel states must have finite nonzero norm"))
-    return clamp(Float64(abs2(dot(vec(a) / na, vec(b) / nb))), 0.0, 1.0)
-end
-
 function compute_kernel_matrix(X::Matrix{Float64}, nqubits::Int, nlayers::Int)::Matrix{Float64}
     n_samples = size(X, 2)
     K = zeros(Float64, n_samples, n_samples)
@@ -138,9 +138,9 @@ function compute_kernel_matrix(X::Matrix{Float64}, nqubits::Int, nlayers::Int)::
     all(isfinite, X) || throw(ArgumentError("Input data must be finite"))
     states = [Array(fractal_feature_map(X[:, i], nqubits, nlayers).state) for i in 1:n_samples]
     for i in 1:n_samples
-        K[i, i] = fidelity(states[i], states[i])
+        K[i, i] = _normalized_fidelity(states[i], states[i])
         for j in (i+1):n_samples
-            k_val = fidelity(states[i], states[j])
+            k_val = _normalized_fidelity(states[i], states[j])
             K[i, j] = k_val
             K[j, i] = k_val  # Symmetric
         end
