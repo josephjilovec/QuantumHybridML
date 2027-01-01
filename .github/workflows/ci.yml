@@ -30,6 +30,14 @@ jobs:
         run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - name: Run tests
         run: julia --project=. -e 'using Pkg; Pkg.test()'
+      - name: Reproducible matched-kernel benchmark
+        if: matrix.os == 'ubuntu-latest' && matrix.version == '1.10'
+        run: julia --project=. examples/reproducible_kernel_benchmark.jl kernel_benchmark_results.csv
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest' && matrix.version == '1.10'
+        with:
+          name: kernel-benchmark-results
+          path: kernel_benchmark_results.csv
 
   lint:
     name: Lint

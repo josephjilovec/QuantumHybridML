@@ -7,11 +7,9 @@ machine learning, particularly for quantum support vector machines.
 module QuantumFeatureMapModule
 
 using Yao
-using CuYao
 using LinearAlgebra
 using Statistics
 using ..Utils
-using ..VariationalOptimizerModule: compute_entanglement_entropy
 
 """
     fractal_feature_map(data::Vector{Float64}, nqubits::Int, nlayers::Int) -> AbstractRegister
@@ -41,7 +39,8 @@ function fractal_feature_map(data::Vector{Float64}, nqubits::Int, nlayers::Int):
         throw(ArgumentError("Input data cannot be empty"))
     end
     
-    # Normalize input data to [0, π]
+    all(isfinite, data) || throw(ArgumentError("Input data must be finite"))
+    # Normalize input data to [0, 1]
     data_min = minimum(data)
     data_max = maximum(data)
     if data_max - data_min < 1e-10
@@ -60,8 +59,8 @@ function fractal_feature_map(data::Vector{Float64}, nqubits::Int, nlayers::Int):
                 level = floor(Int, log2(i + 1))
                 data_idx = min(length(data_normalized), i)
                 θ = data_normalized[data_idx] / (2^level) * π
-                r = r |> put(nqubits, i, RX(θ))
-                r = r |> put(nqubits, i, RY(θ * π / 2))
+                r = r |> put(nqubits, i => Rx(θ))
+                r = r |> put(nqubits, i => Ry(θ * π / 2))
             end
             # Entangling layer
             for i in 1:(nqubits-1)
@@ -96,28 +95,18 @@ kernel_val = quantum_kernel(x1, x2, 4, 3)
 ```
 """
 function quantum_kernel(x1::Vector{Float64}, x2::Vector{Float64}, nqubits::Int, nlayers::Int)::Float64
-    try
-        # Compute quantum states
-        state1 = fractal_feature_map(x1, nqubits, nlayers)
-        state2 = fractal_feature_map(x2, nqubits, nlayers)
-        
-        # Compute state overlap (kernel) - FIX: use proper state vector access
-        # Get state vectors
-        state_vec1 = Array(state1.state)
-        state_vec2 = Array(state2.state)
-        
-        # Compute overlap: |<ψ1|ψ2>|²
-        overlap = abs2(dot(state_vec1, state_vec2))
-        
-        # Nexus_Integrity penalty: penalize low coherence
-        entropy = compute_entanglement_entropy(state1)
-        coherence_penalty = 0.05 * abs(entropy - 1.0)  # Target entropy ~1.0
-        
-        return overlap * exp(-coherence_penalty)
-    catch e
-        @warn "Error computing quantum kernel: $e"
-        return 0.0
-    end
+    length(x1) == length(x2) || throw(DimensionMismatch("Kernel input dimensions must match"))
+    state1 = fractal_feature_map(x1, nqubits, nlayers)
+    state2 = fractal_feature_map(x2, nqubits, nlayers)
+    return _normalized_fidelity(Array(state1.state), Array(state2.state))
+
+end
+
+function _normalized_fidelity(a, b)
+    na, nb = norm(a), norm(b)
+    isfinite(na) && isfinite(nb) && na > 0 && nb > 0 ||
+        throw(ArgumentError("Kernel states must have finite nonzero norm"))
+    return clamp(Float64(abs2(dot(vec(a) / na, vec(b) / nb))), 0.0, 1.0)
 end
 
 """
@@ -143,11 +132,15 @@ function compute_kernel_matrix(X::Matrix{Float64}, nqubits::Int, nlayers::Int)::
     n_samples = size(X, 2)
     K = zeros(Float64, n_samples, n_samples)
     
-    # Compute kernel for all pairs (symmetric, so we can optimize)
+    Utils.validate_qubit_count(nqubits)
+    nlayers >= 1 || throw(ArgumentError("Number of layers must be positive"))
+    size(X, 1) > 0 || throw(ArgumentError("Feature dimension must be positive"))
+    all(isfinite, X) || throw(ArgumentError("Input data must be finite"))
+    states = [Array(fractal_feature_map(X[:, i], nqubits, nlayers).state) for i in 1:n_samples]
     for i in 1:n_samples
-        K[i, i] = 1.0  # Self-similarity
+        K[i, i] = _normalized_fidelity(states[i], states[i])
         for j in (i+1):n_samples
-            k_val = quantum_kernel(X[:, i], X[:, j], nqubits, nlayers)
+            k_val = _normalized_fidelity(states[i], states[j])
             K[i, j] = k_val
             K[j, i] = k_val  # Symmetric
         end

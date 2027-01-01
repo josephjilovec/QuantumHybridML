@@ -6,6 +6,7 @@ This module provides health check functions for production monitoring.
 module HealthModule
 
 using ..Utils
+using Yao
 
 """
     HealthStatus
@@ -52,7 +53,7 @@ function check_health()::HealthStatus
     # Check if basic quantum operations work
     try
         reg = zero_state(2)
-        test_circuit = chain(2, put(2, 1, H), cnot(2, 1, 2))
+        test_circuit = chain(2, put(2, 1 => H), cnot(2, 1, 2))
         reg = reg |> test_circuit
         details["quantum_ops"] = "working"
     catch e

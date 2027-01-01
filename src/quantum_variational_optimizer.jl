@@ -7,7 +7,6 @@ and entanglement analysis for hybrid quantum-classical optimization.
 module VariationalOptimizerModule
 
 using Yao
-using CuYao
 using Flux
 using LinearAlgebra
 using Statistics
@@ -16,7 +15,7 @@ using Plots
 using ..Utils
 
 """
-    VariationalQuantumCircuit{N} <: PrimitiveBlock{N}
+    VariationalQuantumCircuit{N} <: PrimitiveBlock{2}
 
 A variational quantum circuit with multiple layers of rotation and entangling gates.
 
@@ -30,13 +29,15 @@ A variational quantum circuit with multiple layers of rotation and entangling ga
 vqc = VariationalQuantumCircuit(4, 3, rand(24))  # 4 qubits, 3 layers, 24 params
 ```
 """
-struct VariationalQuantumCircuit{N} <: PrimitiveBlock{N}
+struct VariationalQuantumCircuit{N} <: PrimitiveBlock{2}
     nqubits::Int
     nlayers::Int
     params::Vector{Float64}
     
     function VariationalQuantumCircuit{N}(nqubits::Int, nlayers::Int, params::Vector{Float64}) where N
         Utils.validate_qubit_count(nqubits)
+        N == nqubits || throw(ArgumentError("Type parameter and qubit count differ"))
+        all(isfinite, params) || throw(ArgumentError("Parameters must be finite"))
         if nlayers < 1
             throw(ArgumentError("Number of layers must be at least 1, got $nlayers"))
         end
@@ -56,6 +57,7 @@ VariationalQuantumCircuit(nqubits::Int, nlayers::Int, params::Vector{Float64}) =
     VariationalQuantumCircuit{nqubits}(nqubits, nlayers, params)
 
 Yao.nparameters(vqc::VariationalQuantumCircuit) = length(vqc.params)
+Yao.nqudits(vqc::VariationalQuantumCircuit) = vqc.nqubits
 Yao.nqubits(vqc::VariationalQuantumCircuit) = vqc.nqubits
 
 function Yao.mat(::Type{T}, vqc::VariationalQuantumCircuit{N}) where {T, N}
@@ -65,10 +67,10 @@ function Yao.mat(::Type{T}, vqc::VariationalQuantumCircuit{N}) where {T, N}
         # Rotation layer
         for i in 1:N
             θ = vqc.params[idx]
-            push!(circuit, put(N, i, rot(RX, θ)))
+            push!(circuit, put(N, i => Rx(θ)))
             idx += 1
             ϕ = vqc.params[idx]
-            push!(circuit, put(N, i, rot(RY, ϕ)))
+            push!(circuit, put(N, i => Ry(ϕ)))
             idx += 1
         end
         # Entangling layer
@@ -97,12 +99,13 @@ data = rand(10)
 reg = fractal_state_encoding(data, 4)
 ```
 """
-function fractal_state_encoding(data::Vector{Float64}, nqubits::Int)::AbstractRegister
+function fractal_state_encoding(data::AbstractVector{<:Real}, nqubits::Int)::AbstractRegister
     Utils.validate_qubit_count(nqubits)
     if isempty(data)
         throw(ArgumentError("Input data cannot be empty"))
     end
     
+    all(isfinite, data) || throw(ArgumentError("Input values must be finite"))
     # Normalize input data to [0, 1]
     data_min = minimum(data)
     data_max = maximum(data)
@@ -125,7 +128,7 @@ function fractal_state_encoding(data::Vector{Float64}, nqubits::Int)::AbstractRe
     reg = zero_state(nqubits)
     reg = Utils.safe_cuda_apply(reg) do r
         for (i, θ) in enumerate(angles)
-            r = r |> put(nqubits, i, RX(θ * π))
+            r = r |> put(nqubits, i => Rx(θ * π))
         end
         return r
     end
@@ -136,7 +139,7 @@ end
 """
     compute_entanglement_entropy(reg::AbstractRegister) -> Float64
 
-Compute the von Neumann entropy of a quantum register to quantify entanglement.
+Compute pure-state entanglement entropy in bits across a half-register bipartition.
 
 # Arguments
 - `reg::AbstractRegister`: Quantum register
@@ -146,27 +149,25 @@ Compute the von Neumann entropy of a quantum register to quantify entanglement.
 
 # Example
 ```julia
-reg = zero_state(4) |> put(4, 1, H) |> cnot(4, 1, 2)
+reg = zero_state(4) |> put(4, 1 => H) |> cnot(4, 1, 2)
 entropy = compute_entanglement_entropy(reg)
 ```
 """
 function compute_entanglement_entropy(reg::AbstractRegister)::Float64
-    try
-        ρ = density_matrix(reg)
-        evals = eigvals(ρ)
-        # Filter out near-zero eigenvalues to avoid log(0)
-        evals = real.(evals[evals .> 1e-10])
-        if isempty(evals)
-            return 0.0
-        end
-        # Normalize eigenvalues
-        evals = evals ./ sum(evals)
-        entropy = -sum(evals .* log.(evals .+ 1e-10))
-        return entropy
-    catch e
-        @warn "Error computing entanglement entropy: $e"
-        return 0.0
-    end
+    # Bipartition the pure state into the lower and upper halves of its qubits.
+    # Squared Schmidt coefficients are the reduced density-matrix eigenvalues.
+    n = Yao.nqubits(reg)
+    n >= 1 || throw(ArgumentError("Register must contain qubits"))
+    amplitudes = vec(Array(reg.state))
+    length(amplitudes) == 2^n || throw(ArgumentError("Expected a single pure-state register"))
+    magnitude = norm(amplitudes)
+    isfinite(magnitude) && magnitude > 0 || throw(ArgumentError("Invalid state norm"))
+    n == 1 && return 0.0
+    matrix = reshape(amplitudes / magnitude, 2^div(n, 2), :)
+    probabilities = abs2.(svdvals(matrix))
+    probabilities ./= sum(probabilities)
+    return max(0.0, -sum(p * log2(p) for p in probabilities if p > 0))
+
 end
 
 """
@@ -191,8 +192,8 @@ loss = nexus_integrity_loss(output, target, reg)
 ```
 """
 function nexus_integrity_loss(
-    model_output::Matrix{Float32},
-    target::Matrix{Float32},
+    model_output::AbstractMatrix{<:Real},
+    target::AbstractMatrix{<:Real},
     quantum_reg::AbstractRegister
 )::Float64
     if size(model_output) != size(target)
@@ -299,10 +300,10 @@ function (vqc_opt::VQCOptimizer)(x::Matrix{Float32}, y::Matrix{Float32})
             for layer in 1:vqc_opt.quantum_circuit.nlayers
                 for q in 1:nqubits
                     θ = vqc_opt.quantum_circuit.params[idx]
-                    push!(circuit, put(nqubits, q, rot(RX, θ)))
+                    push!(circuit, put(nqubits, q => Rx(θ)))
                     idx += 1
                     ϕ = vqc_opt.quantum_circuit.params[idx]
-                    push!(circuit, put(nqubits, q, rot(RY, ϕ)))
+                    push!(circuit, put(nqubits, q => Ry(ϕ)))
                     idx += 1
                 end
                 for q in 1:(nqubits-1)
@@ -310,14 +311,14 @@ function (vqc_opt::VQCOptimizer)(x::Matrix{Float32}, y::Matrix{Float32})
                 end
             end
             reg = reg |> circuit
-            quantum_states[:, i] = Array(reg.state)
+            quantum_states[:, i] = vec(Array(reg.state))
             if i == 1
                 reg_final = reg  # Store for loss computation
             end
         end
         
         # Post-process quantum output
-        real_output = real(quantum_states)
+        real_output = Float32.(real(quantum_states))
         final_output = vqc_opt.classical_postprocessor(real_output)
         
         # Compute loss with Nexus_Integrity
@@ -327,7 +328,7 @@ function (vqc_opt::VQCOptimizer)(x::Matrix{Float32}, y::Matrix{Float32})
         loss = nexus_integrity_loss(final_output, y, reg_final)
         return final_output, loss
     catch e
-        error("Error in VQCOptimizer forward pass: $e")
+        rethrow()
     end
 end
 
@@ -359,67 +360,79 @@ function train_vqc_optimizer!(
     vqc_opt::VQCOptimizer,
     x::Matrix{Float32},
     y::Matrix{Float32},
-    epochs::Int=100
+    epochs::Int=100;
+    learning_rate::Float64=0.1,
+    difference_step::Float64=1e-3,
+    plot_progress::Bool=false
 )::Tuple{Vector{Float64}, Vector{Float64}}
-    if epochs < 1
-        throw(ArgumentError("Number of epochs must be at least 1, got $epochs"))
-    end
-    
-    opt = Optimisers.ADAM(0.01)
+    epochs >= 1 || throw(ArgumentError("Number of epochs must be positive"))
+    isfinite(learning_rate) && learning_rate > 0 || throw(ArgumentError("Invalid learning rate"))
+    isfinite(difference_step) && difference_step > 0 || throw(ArgumentError("Invalid difference step"))
+    size(x, 2) > 0 || throw(ArgumentError("Training batch must not be empty"))
+    params = vqc_opt.quantum_circuit.params
     losses = Float64[]
     entropies = Float64[]
-    
+    # Numerical gradient reference implementation. Only quantum parameters train;
+    # Flux pre- and post-processors are held fixed. This is deliberately small-scale.
     for epoch in 1:epochs
-        try
-            loss, grads = Flux.withgradient(vqc_opt) do m
-                _, l = m(x, y)
-                l
+        _, baseline = vqc_opt(x, y)
+        isfinite(baseline) || throw(ArgumentError("Nonfinite training objective"))
+        original = copy(params)
+        gradient = similar(params)
+        for i in eachindex(params)
+            try
+                params[i] = original[i] + difference_step
+                _, plus = vqc_opt(x, y)
+                params[i] = original[i] - difference_step
+                _, minus = vqc_opt(x, y)
+                gradient[i] = (plus - minus) / (2 * difference_step)
+            finally
+                params[i] = original[i]
             end
-            Optimisers.update!(opt, vqc_opt, grads[1])
-            
-            # Compute entanglement entropy for monitoring
-            reg = fractal_state_encoding(x[:, 1], vqc_opt.nqubits)
-            # Build and apply circuit
-            circuit = chain(vqc_opt.nqubits)
-            idx = 1
-            for layer in 1:vqc_opt.quantum_circuit.nlayers
-                for q in 1:vqc_opt.nqubits
-                    θ = vqc_opt.quantum_circuit.params[idx]
-                    push!(circuit, put(vqc_opt.nqubits, q, rot(RX, θ)))
-                    idx += 1
-                    ϕ = vqc_opt.quantum_circuit.params[idx]
-                    push!(circuit, put(vqc_opt.nqubits, q, rot(RY, ϕ)))
-                    idx += 1
-                end
-                for q in 1:(vqc_opt.nqubits-1)
-                    push!(circuit, cnot(vqc_opt.nqubits, q, q+1))
-                end
-            end
-            reg = reg |> circuit
-            entropy = compute_entanglement_entropy(reg)
-            
-            push!(losses, loss)
-            push!(entropies, entropy)
-            if epoch % 10 == 0 || epoch == 1
-                println("Epoch $epoch, Loss: $loss, Entanglement Entropy: $entropy")
-            end
-        catch e
-            @warn "Error in training epoch $epoch: $e"
-            push!(losses, Inf)
-            push!(entropies, 0.0)
         end
+        all(isfinite, gradient) || throw(ArgumentError("Nonfinite numerical gradient"))
+        accepted_loss = baseline
+        step = learning_rate
+        for _ in 1:10
+            params .= original .- step .* gradient
+            try
+                _, candidate = vqc_opt(x, y)
+                if isfinite(candidate) && candidate <= baseline
+                    accepted_loss = candidate
+                    break
+                end
+            catch
+                params .= original
+                rethrow()
+            end
+            params .= original
+            step *= 0.5
+        end
+        # Monitor the same preprocessed first sample used by the current objective.
+        processed = vqc_opt.classical_preprocessor(x)
+        reg = fractal_state_encoding(processed[:, 1], vqc_opt.nqubits)
+        circuit = chain(vqc_opt.nqubits)
+        idx = 1
+        for _ in 1:vqc_opt.quantum_circuit.nlayers
+            for q in 1:vqc_opt.nqubits
+                push!(circuit, put(vqc_opt.nqubits, q => Rx(params[idx])))
+                push!(circuit, put(vqc_opt.nqubits, q => Ry(params[idx+1])))
+                idx += 2
+            end
+            for q in 1:vqc_opt.nqubits-1
+                push!(circuit, cnot(vqc_opt.nqubits, q, q+1))
+            end
+        end
+        push!(losses, accepted_loss)
+        push!(entropies, compute_entanglement_entropy(reg |> circuit))
     end
-    
-    # Visualize training progress
-    try
+    if plot_progress
         p = plot(1:epochs, losses, label="Loss", xlabel="Epoch", ylabel="Value", title="Training Progress")
-        plot!(p, 1:epochs, entropies, label="Entanglement Entropy")
+        plot!(p, 1:epochs, entropies, label="Entanglement Entropy (bits)")
         savefig(p, "training_progress.png")
-    catch e
-        @warn "Could not save training plot: $e"
     end
-    
     return losses, entropies
+
 end
 
 """

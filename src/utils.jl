@@ -6,8 +6,8 @@ This module provides helper functions for error handling, logging, and CUDA mana
 module Utils
 
 using Yao
-using CuYao
 using Logging
+const MAX_QUBITS = 20
 
 """
     check_cuda_available() -> Bool
@@ -16,32 +16,25 @@ Check if CUDA is available for quantum operations.
 Returns true if CUDA is available, false otherwise.
 """
 function check_cuda_available()::Bool
-    try
-        # Try to create a CUDA register
-        reg = zero_state(1) |> cu
-        return true
-    catch
-        return false
-    end
+    extension = Base.get_extension(parentmodule(@__MODULE__), :QuantumHybridMLCuYaoExt)
+    return extension !== nothing && extension.cuda_available()
 end
 
 """
     safe_cuda_apply(f, reg)
 
-Safely apply a function to a quantum register, falling back to CPU if CUDA fails.
+CPU by default; GPU is optional and requires an explicitly loaded CuYao extension.
 """
 function safe_cuda_apply(f, reg)
-    try
-        if check_cuda_available()
-            reg_cuda = reg |> cu
-            return f(reg_cuda) |> cpu
-        else
-            return f(reg)
+    if check_cuda_available()
+        extension = Base.get_extension(parentmodule(@__MODULE__), :QuantumHybridMLCuYaoExt)
+        try
+            return extension.cuda_apply(f, copy(reg))
+        catch e
+            @warn "Optional CUDA execution failed; using CPU" exception=(e, catch_backtrace())
         end
-    catch e
-        @warn "CUDA operation failed, falling back to CPU: $e"
-        return f(reg)
     end
+    return f(reg)
 end
 
 """
@@ -55,7 +48,6 @@ function validate_qubit_count(nqubits::Int)
         throw(ArgumentError("Number of qubits must be at least 1, got $nqubits"))
     end
     # Allow up to 20 qubits (configurable limit)
-    const MAX_QUBITS = 20
     if nqubits > MAX_QUBITS
         throw(ArgumentError("Number of qubits exceeds practical limit of $MAX_QUBITS, got $nqubits"))
     end

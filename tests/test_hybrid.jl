@@ -1,13 +1,19 @@
-"""
-Comprehensive tests for HybridQuantumNN module.
-"""
+# Comprehensive tests for HybridQuantumNN module.
 using Test
-using Pkg
-Pkg.activate(@__DIR__ * "/..")
 
 using QuantumHybridML
 using Flux
+using Yao
+using Random
+Random.seed!(42)
 using LinearAlgebra
+
+@testset "CPU startup and health checks" begin
+    @test QuantumHybridML.StartupModule.perform_startup_checks()
+    health = check_health()
+    @test health.status == "healthy"
+    @test health.details["quantum_ops"] == "working"
+end
 
 @testset "HybridQuantumNN Tests" begin
     @testset "QuantumLayer" begin
@@ -68,7 +74,7 @@ using LinearAlgebra
         # Test safe CUDA apply
         reg = zero_state(4)
         result = safe_cuda_apply(reg) do r
-            r |> put(4, 1, H)
+            r |> put(4, 1 => H)
         end
         @test result isa AbstractRegister
     end
@@ -105,11 +111,11 @@ end
     end
     
     @testset "Entanglement Entropy" begin
-        reg = zero_state(4) |> put(4, 1, H) |> cnot(4, 1, 2)
+        @test compute_entanglement_entropy(zero_state(2)) ≈ 0.0 atol=1e-10
+        reg = zero_state(2) |> put(2, 1 => H) |> cnot(2, 1, 2)
         entropy = compute_entanglement_entropy(reg)
         @test entropy isa Float64
-        @test entropy >= 0.0
-        @test entropy <= 1.0
+        @test entropy ≈ 1.0 atol=1e-10
     end
     
     @testset "VQCOptimizer" begin
@@ -129,7 +135,12 @@ end
         @test loss >= 0.0
         
         # Test training (short)
+        original = copy(optimizer.quantum_circuit.params)
         losses, entropies = train_vqc_optimizer!(optimizer, x, y, 2)
+        @test all(isfinite, losses)
+        @test all(isfinite, entropies)
+        @test losses[end] <= loss + 1e-8
+        @test optimizer.quantum_circuit.params != original
         @test length(losses) == 2
         @test length(entropies) == 2
         @test all(losses .>= 0.0)
@@ -153,6 +164,9 @@ end
         @test kernel_val >= 0.0
         @test kernel_val <= 1.0
         
+        @test quantum_kernel(x1, x1, 4, 3) ≈ 1.0 atol=1e-10
+        @test_throws DimensionMismatch quantum_kernel(x1, x2[1:2], 4, 3)
+        @test_throws ArgumentError quantum_kernel([NaN], [1.0], 4, 3)
         # Test symmetry
         kernel_val2 = quantum_kernel(x2, x1, 4, 3)
         @test abs(kernel_val - kernel_val2) < 1e-6
@@ -167,6 +181,8 @@ end
         
         # Test symmetry
         @test K ≈ K'
+        @test minimum(eigvals(Symmetric(K))) >= -1e-8
+        @test K[1, 2] ≈ quantum_kernel(X[:, 1], X[:, 2], 4, 3)
         
         # Test diagonal (self-similarity)
         @test all(diag(K) .≈ 1.0)

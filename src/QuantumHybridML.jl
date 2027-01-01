@@ -7,7 +7,6 @@ for end-to-end learning, variational quantum optimization, and quantum kernel me
 module QuantumHybridML
 
 using Yao
-using CuYao
 using Flux
 using LinearAlgebra
 using Statistics

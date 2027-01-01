@@ -1,21 +1,12 @@
 # QuantumHybridML
 
-A hybrid quantum-classical machine learning framework combining Yao.jl, CuYao.jl, and Flux.jl for quantum neural networks with CUDA acceleration.
+A hybrid quantum-classical machine learning framework combining Yao.jl and Flux.jl for quantum neural-network and kernel experiments, with an experimental optional GPU extension.
 
-## 🚀 Production Status
+## Research status
 
-✅ **Production Ready** - This repository has been comprehensively audited and refactored for production deployment.
+Experimental software, **not production-ready or evidence of quantum advantage**. The CPU baseline, GPU extension, training correctness, and comparative results require execution and independent review. Prior status and refactoring documents are historical claims, not current validation.
 
-### Recent Updates
-- ✅ Comprehensive test suite with automated CI/CD
-- ✅ Structured logging infrastructure
-- ✅ Error handling and input validation
-- ✅ Modular architecture with proper separation of concerns
-- ✅ Complete API documentation
-- ✅ CUDA fallback mechanisms
-- ✅ Production deployment guides
-
-See [CHANGELOG.md](CHANGELOG.md) for detailed changes and [REFACTORING_SUMMARY.md](REFACTORING_SUMMARY.md) for refactoring details.
+Current repair branch: corrected dependency identifiers, optional CuYao extension, standard package test entry, and normalized state fidelity kernel. See [engineering audit](docs/ENGINEERING_AUDIT_2026-12-31.md).
 
 ## Overview
 
@@ -26,11 +17,10 @@ QuantumHybridML is a cutting-edge framework that integrates classical neural net
 - **HybridQuantumNN**: Combines classical neural networks with quantum circuit layers for end-to-end learning
 - **Variational Quantum-Classical Optimization**: Implements VQCOptimizer with multi-layer variational circuits, fractal-inspired state encoding, and entanglement analysis
 - **Quantum Feature Maps**: Fractal-inspired quantum feature maps with kernel-based classification, comparing quantum and classical SVMs
-- **CUDA Acceleration**: Leverages CuYao.jl for GPU-accelerated quantum operations, with automatic CPU fallbacks
+- **CUDA Acceleration**: Optional CuYao extension; CPU is the default. GPU numerical agreement remains unverified.
 - **Entanglement Analysis**: Computes von Neumann entropy to quantify quantum circuit expressivity
 - **Visualization**: Includes training progress, decision boundaries, and quantum state fidelity plots using Plots.jl
 - **Extensibility**: Modular design for experimenting with quantum circuit architectures and machine learning tasks
-- **Production Ready**: Comprehensive error handling, logging, testing, and documentation
 
 ## Installation
 
@@ -217,3 +207,13 @@ Built with:
 - [Yao.jl](https://github.com/QuantumBFS/Yao.jl) - Quantum circuit framework
 - [CuYao.jl](https://github.com/QuantumBFS/CuYao.jl) - CUDA-accelerated quantum operations
 - [Flux.jl](https://github.com/FluxML/Flux.jl) - Neural network framework
+
+### Kernel definition and CPU/GPU boundaries
+
+For states prepared by the feature map, the kernel is the squared overlap of normalized complex state vectors, K(x,y) = |⟨ψ(x)|ψ(y)⟩|². The previous one-sided coherence penalty is not part of this fidelity kernel because it breaks symmetry and unit diagonal. Invalid inputs now raise errors rather than returning a fabricated zero. Per-sample min/max encoding is lossy (including for constant inputs); coordinates beyond the qubit count may be ignored.
+
+CPU installation does not require CuYao. For experimental GPU research only, CuYao 0.3.9 (Yao 0.8) must be installed in the user's environment and explicitly loaded; its upstream repository is archived. Record CPU/GPU results separately and do not claim numerical equivalence until checked. The default CI is CPU-only. No independently verified benchmark is supplied.
+
+The reference variational training loop uses central finite differences on circuit parameters and backtracking to reduce the training objective, holding classical layers fixed. It is not verified end-to-end autodifferentiation. Entanglement is now the pure-state half-register bipartition entropy in bits, not the entropy of the whole pure state. This is a simulator-only research method and the entropy penalty uses the first preprocessed sample; more complete objective design and scaling evaluation remain open.
+
+Run the matched-kernel experiment using `julia --project=. examples/reproducible_kernel_benchmark.jl kernel_benchmark_results.csv`. It compares fixed-regularization kernel ridge classifiers using the same synthetic train/test samples and seeds (RBF versus quantum-state fidelity). There is no hyperparameter search or test-set tuning. Raw per-run accuracy, timing and allocated bytes are recorded. Timings are after one warm-up; allocated bytes are not peak RSS. This small synthetic comparison is an experimental reproducibility check, not evidence of advantage or generalization to real datasets.
